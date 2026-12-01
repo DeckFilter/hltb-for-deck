@@ -8,6 +8,7 @@ on:
 
 jobs:
     increment-version:
+      if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
       runs-on: ubuntu-latest
       permissions:
           contents: write
@@ -57,7 +58,6 @@ jobs:
           OUTPUT: CHANGELOG.md
 
       - name: Commit CHANGELOG.md and package.json
-        if: github.ref_name == 'main'
         id: change-log-commit
         uses: stefanzweifel/git-auto-commit-action@v7
         with:
@@ -70,6 +70,7 @@ jobs:
         permissions:
             contents: read
         needs: [increment-version]
+        if: ${{ !cancelled() && (needs.increment-version.result == 'success' || needs.increment-version.result == 'skipped') }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@v7
@@ -124,7 +125,7 @@ jobs:
         permissions:
             contents: write
         needs: [increment-version, build]
-        if: github.ref_name == 'main'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
 
         steps:
             - uses: actions/checkout@v7
