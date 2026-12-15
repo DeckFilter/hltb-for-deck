@@ -20,6 +20,7 @@ const renamedGameFallbacks = new Map<number, number>([
     [409720, 1066], // BioShock 2: Legacy Edition
     [8870, 1068], // BioShock Infinite: Legacy Edition
     [271590, 4064], // Grand Theft Auto V Legacy
+    [33610, 1339], // Broken Sword 3 - the Sleeping Dragon (2003)
 ]);
 
 interface SearchAuth {
@@ -550,6 +551,7 @@ async function fetchSearchResults(appName: string) {
 }
 
 export interface SteamAppDetails {
+    rawName: string;
     // Normalized English name, ready for an HLTB search.
     name: string;
     // Steam's app type, e.g. "game", "dlc", "demo" or "music".
@@ -599,6 +601,7 @@ export async function fetchSteamAppDetails(
 
         const type = appDetails?.type;
         return {
+            rawName: name,
             name: normalize(name),
             type: typeof type === 'string' ? type : '',
         };
@@ -675,11 +678,12 @@ async function fetchGameData(gameId: number) {
     return gameData;
 }
 
-// An empty match (undefined) permits an English-title retry. A failed request (null) stops the lookup.
+// An empty match (undefined) permits a retry. A failed request (null) stops the lookup.
 async function findMatchingGame(
     searchResults: SearchResults,
     appName: string,
-    appId?: number
+    appId?: number,
+    requireSteamIdMatch = false
 ): Promise<GameData | null | undefined> {
     const gameDataCache = new Map<number, GameData>();
     const getGameData = async (gameId: number) => {
@@ -707,6 +711,7 @@ async function findMatchingGame(
         }
         if (alternateMatch) return alternateMatch;
     }
+    if (requireSteamIdMatch) return undefined;
 
     // Search by app name if not found by appId
     for (const item of searchResults.data) {
@@ -739,6 +744,16 @@ async function findMatchingGame(
     return closest ? getGameData(closest.item.game_id) : undefined;
 }
 
+function getYearlessName(title: string): string | undefined {
+    const withoutYear = title.replace(
+        /\s*(?:\([12]\d{3}\)|（[12]\d{3}）)\s*$/,
+        ''
+    );
+    return withoutYear === title
+        ? undefined
+        : normalize(withoutYear) || undefined;
+}
+
 async function fetchMostCompatibleGameData(
     appName: string,
     appId?: number,
@@ -757,7 +772,8 @@ async function fetchMostCompatibleGameData(
     // A localized search can return unrelated results even when the English title matches.
     if (match !== undefined || appId === undefined) return match ?? null;
 
-    const englishName = (await fetchSteamAppDetails(appId))?.name;
+    const englishDetails = await fetchSteamAppDetails(appId);
+    const englishName = englishDetails?.name;
     if (englishName && englishName !== name) {
         const englishResults = await fetchSearchResults(englishName);
         if (!englishResults) return null;
@@ -767,6 +783,21 @@ async function fetchMostCompatibleGameData(
             appId
         );
         if (englishMatch !== undefined) return englishMatch;
+    }
+
+    const yearlessName =
+        getYearlessName(englishDetails?.rawName ?? '') ??
+        getYearlessName(appName);
+    if (yearlessName && yearlessName !== name && yearlessName !== englishName) {
+        const yearlessResults = await fetchSearchResults(yearlessName);
+        if (!yearlessResults) return null;
+        const yearlessMatch = await findMatchingGame(
+            yearlessResults,
+            yearlessName,
+            appId,
+            true
+        );
+        if (yearlessMatch !== undefined) return yearlessMatch;
     }
 
     const fallbackId = renamedGameFallbacks.get(appId);
